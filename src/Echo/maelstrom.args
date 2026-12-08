@@ -1,0 +1,2 @@
+# Challenge #1: Echo — https://fly.io/dist-sys/1/
+-w echo --node-count 1 --time-limit 10
