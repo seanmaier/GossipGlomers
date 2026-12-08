@@ -8,17 +8,12 @@ namespace Maelstrom.Node;
 
 public class Node
 {
-    // Maelstrom error codes: https://github.com/jepsen-io/maelstrom/blob/main/doc/protocol.md#errors
-    private const int NotSupported = 10;
-    private const int TemporarilyUnavailable = 11;
-    private const int MalformedRequest = 12;
-
     private readonly JsonSerializerOptions _jsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
     };
 
-    private int _msgId = 0;
+    private long _msgId;
     private string? _nodeId;
 
     private readonly Dictionary<string, Func<Message<JsonElement>, Task>> _handlers = [];
@@ -26,7 +21,7 @@ public class Node
     private Task Send<TResponse>(string src, string dest, long? inReplyTo, TResponse body)
         where TResponse : MessageBody
     {
-        var msg = new Message<TResponse>(src, dest, body with { InReplyTo = inReplyTo, MsgId = _msgId++ });
+        var msg = new Message<TResponse>(src, dest, body with { InReplyTo = inReplyTo, MsgId = Interlocked.Increment(ref _msgId) });
         Console.WriteLine(JsonSerializer.Serialize(msg, _jsonOptions));
         return Task.CompletedTask;
     }
@@ -79,16 +74,16 @@ public class Node
             }
             catch (JsonException ex)
             {
-                return SendError(raw, MalformedRequest, $"Body of '{type}' is invalid: {ex.Message}");
+                return SendError(raw, ErrorCodes.MalformedRequest, $"Body of '{type}' is invalid: {ex.Message}");
             }
 
             return body is null
-                ? SendError(raw, MalformedRequest, $"Body of '{type}' could not be read.")
+                ? SendError(raw, ErrorCodes.MalformedRequest, $"Body of '{type}' could not be read.")
                 : handler(new Message<TBody>(raw.Src, raw.Dest, body));
         };
     }
 
-    public void Run()
+    public async Task Run()
     {
         On<InitBody>("init", msg =>
         {
@@ -96,7 +91,7 @@ public class Node
             {
                 // Antwort ohne Node-ID: die Adresse nehmen, an die init geschickt wurde.
                 return Send(msg.Dest, msg.Src, msg.Body.MsgId,
-                    new ErrorBody { Type = "error", Code = MalformedRequest, Message = "init without node_id." });
+                    new ErrorBody { Type = "error", Code = ErrorCodes.MalformedRequest, Message = "init without node_id." });
             }
 
             _nodeId = msg.Body.NodeId;
@@ -120,7 +115,7 @@ public class Node
                 // Ohne Absender oder Empfänger kann keine Antwort adressiert werden.
                 if (message is null || string.IsNullOrEmpty(message.Src) || string.IsNullOrEmpty(message.Dest))
                 {
-                    Console.Error.WriteLine($"Message without src/dest ignored: {input}");
+                    await Console.Error.WriteLineAsync($"Message without src/dest ignored: {input}");
                     continue;
                 }
 
@@ -129,33 +124,33 @@ public class Node
                     || typeElement.ValueKind != JsonValueKind.String
                     || typeElement.GetString() is not { Length: > 0 } type)
                 {
-                    SendError(message, MalformedRequest, "Body must be an object with a string 'type'.");
+                    await SendError(message, ErrorCodes.MalformedRequest, "Body must be an object with a string 'type'.");
                     continue;
                 }
 
                 //Node is being set up here
                 if (_nodeId is null && type != "init")
                 {
-                    SendError(message, TemporarilyUnavailable, "Node is not initialized yet.");
+                    await SendError(message, ErrorCodes.TemporarilyUnavailable, "Node is not initialized yet.");
                     continue;
                 }
 
                 if (_handlers.TryGetValue(type, out var handler))
                 {
-                    handler.Invoke(message);
+                    await handler.Invoke(message);
                 }
                 else
                 {
-                    SendError(message, NotSupported, $"Unknown message type '{type}'.");
+                    await SendError(message, ErrorCodes.NotSupported, $"Unknown message type '{type}'.");
                 }
             }
             catch (JsonException ex)
             {
-                Console.Error.WriteLine($"Json parsing Error: {ex.Message}");
+                await Console.Error.WriteLineAsync($"Json parsing Error: {ex.Message}");
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"Unknown Error: {ex.Message}");
+                await Console.Error.WriteLineAsync($"Unknown Error: {ex.Message}");
             }
         }
     }
