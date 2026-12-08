@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Echo/Echo.csproj" />
+  <Project Path="src/Maelstrom.Node/Maelstrom.Node.csproj" />
+</Solution>
