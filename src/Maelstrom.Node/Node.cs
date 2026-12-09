@@ -10,8 +10,6 @@ public class Node
     };
 
     public string NodeId => _nodeId ?? throw new InvalidOperationException("Node is not initialized yet.");
-    public long MsgId => _msgId;
-    public DateTimeOffset StartUpTime = DateTimeOffset.UtcNow;
     private readonly List<Task> _handlerTasks = [];
     private long _msgId;
     private string? _nodeId;

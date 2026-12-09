@@ -3,9 +3,11 @@ using UniqueIds;
 
 var node = new Node();
 
+var generator = new IdGenerator();
+
 node.On<GenerateBody>("generate", msg =>
 {
-    var id = $"{node.NodeId}-{node.MsgId}-{node.StartUpTime.ToUnixTimeMilliseconds()}";
+    var id = generator.Generate(node.NodeId);
     return node.Send(msg, new GenerateBody{Id = id, Type =  "generate_ok"});
 });
 
