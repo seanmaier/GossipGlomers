@@ -9,12 +9,16 @@ public class Node
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
     };
 
+    public string NodeId => _nodeId ?? throw new InvalidOperationException("Node is not initialized yet.");
+    public long MsgId => _msgId;
+    public DateTimeOffset StartUpTime = DateTimeOffset.UtcNow;
     private readonly List<Task> _handlerTasks = [];
     private long _msgId;
     private string? _nodeId;
     private readonly TextReader _reader;
     private readonly TextWriter _errorWriter;
     private readonly OutputWriter _outputWriter;
+    
 
     private readonly Dictionary<string, Func<Message<JsonElement>, Task>> _handlers = [];
 

@@ -1,4 +1,7 @@
 <Solution>
+    <Folder Name="/src/">
+        <Project Path="src/UniqueIds/UniqueIds.csproj" />
+    </Folder>
     <Folder Name="/tests/">
         <Project Path="tests/Echo.Test/Echo.Test.csproj" />
         <Project Path="tests/Maelstrom.Node.Test/Maelstrom.Node.Test.csproj" />
