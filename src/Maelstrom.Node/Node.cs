@@ -1,8 +1,4 @@
-﻿// { "src": "c1", "dest": "n1", "body": { "type": "echo", "msg_id": 1, "echo": "..." } }
-// └──── Umschlag (Envelope) ───┘        └────────────── Body ──────────────────┘
-
-
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace Maelstrom.Node;
 
@@ -13,36 +9,43 @@ public class Node
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
     };
 
+    private readonly List<Task> _handlerTasks = [];
     private long _msgId;
     private string? _nodeId;
+    private readonly TextReader _reader;
+    private readonly TextWriter _errorWriter;
+    private readonly OutputWriter _outputWriter;
 
     private readonly Dictionary<string, Func<Message<JsonElement>, Task>> _handlers = [];
 
-    private Task Send<TResponse>(string src, string dest, long? inReplyTo, TResponse body)
-        where TResponse : MessageBody
+    public Node() : this(Console.In, Console.Out, Console.Error)
     {
-        var msg = new Message<TResponse>(src, dest, body with { InReplyTo = inReplyTo, MsgId = Interlocked.Increment(ref _msgId) });
-        Console.WriteLine(JsonSerializer.Serialize(msg, _jsonOptions));
-        return Task.CompletedTask;
     }
 
-    // Antwortet auf eine noch nicht typisierte Nachricht. Vor "init" ist _nodeId noch null,
-    // dann antworten wir mit der Adresse, an die die Nachricht geschickt wurde.
-    private Task SendRaw<TResponse>(Message<JsonElement> message, TResponse body)
-        where TResponse : MessageBody
+    /*
+     * For Testing with xUnit
+     */
+    public Node(TextReader reader, TextWriter writer, TextWriter errorWriter)
     {
-        long? msgId = message.Body.ValueKind == JsonValueKind.Object
-                      && message.Body.TryGetProperty("msg_id", out var id)
-                      && id.ValueKind == JsonValueKind.Number
-                      && id.TryGetInt64(out var value)
-            ? value
-            : null;
-
-        return Send(_nodeId ?? message.Dest, message.Src, msgId, body);
+        _reader = reader;
+        _errorWriter = TextWriter.Synchronized(errorWriter);
+        _outputWriter = new OutputWriter(writer);
     }
 
-    private Task SendError(Message<JsonElement> message, int code, string text) =>
-        SendRaw(message, new ErrorBody { Type = "error", Code = code, Text = text });
+    public async Task Run()
+    {
+        RegisterInternalHandlers();
+
+        try
+        {
+            if (await InitializeAsync())
+                await ProcessMessagesAsync();
+        }
+        finally
+        {
+            await ShutdownAsync();
+        }
+    }
 
     public Task Send<TRequest, TResponse>(Message<TRequest> message, TResponse body)
         where TRequest : MessageBody
@@ -74,7 +77,7 @@ public class Node
             }
             catch (JsonException ex)
             {
-                return SendError(raw, ErrorCodes.MalformedRequest, $"Body of '{type}' is invalid: {ex.Message}");
+                return SendError(raw, ErrorCodes.MalformedRequest, $"Body of '{type}' is invalid: {ex}");
             }
 
             return body is null
@@ -83,31 +86,79 @@ public class Node
         };
     }
 
-    public async Task Run()
+    private async Task RunHandlerSafely(Func<Message<JsonElement>, Task> handler, Message<JsonElement> message)
     {
-        On<InitBody>("init", msg =>
+        try
         {
-            if (string.IsNullOrEmpty(msg.Body.NodeId))
+            await handler.Invoke(message);
+        }
+        catch (Exception ex)
+        {
+            // loggen (stderr) + Fehlerantwort mit Code 13 (crash)
+            await SendRaw(message, new ErrorBody { Type = "error", Code = ErrorCodes.Crash, Text = ex.Message });
+            await _errorWriter.WriteLineAsync(ex.ToString());
+        }
+    }
+
+    private async Task<bool> InitializeAsync()
+    {
+        while (_nodeId is null)
+        {
+            if (await ReadNextAsync() is not { } next)
             {
-                // Antwort ohne Node-ID: die Adresse nehmen, an die init geschickt wurde.
-                return Send(msg.Dest, msg.Src, msg.Body.MsgId,
-                    new ErrorBody { Type = "error", Code = ErrorCodes.MalformedRequest, Text = "init without node_id." });
+                return false;
             }
 
-            _nodeId = msg.Body.NodeId;
-            return Send(msg, new InitBody { Type = "init_ok" });
-        });
+            var (message, type) = next;
 
+            if (type != "init")
+            {
+                await SendError(message, ErrorCodes.TemporarilyUnavailable, "Node is not initialized yet.");
+                continue;
+            }
+
+            await RunHandlerSafely(_handlers[type], message);
+        }
+
+        return true;
+    }
+
+    private async Task ProcessMessagesAsync()
+    {
+        while (await ReadNextAsync() is { } next)
+        {
+            var (message, type) = next;
+
+            if (_handlers.TryGetValue(type, out var handler))
+            {
+                _handlerTasks.RemoveAll(task => task.IsCompleted);
+                _handlerTasks.Add(RunHandlerSafely(handler, message));
+            }
+            else
+            {
+                await SendError(message, ErrorCodes.NotSupported, $"Unknown message type '{type}'.");
+            }
+        }
+    }
+
+    private async Task ShutdownAsync()
+    {
+        await Task.WhenAll(_handlerTasks);
+        await _outputWriter.CompleteAsync();
+    }
+
+    private async Task<(Message<JsonElement> Message, string Type)?> ReadNextAsync()
+    {
         while (true)
         {
             try
             {
-                var input = Console.ReadLine();
+                var input = await _reader.ReadLineAsync();
 
                 if (input is null)
-                    return;
+                    return null;
 
-                if (string.IsNullOrWhiteSpace(input))
+                if (string.IsNullOrEmpty(input))
                     continue;
 
                 var message = JsonSerializer.Deserialize<Message<JsonElement>>(input, _jsonOptions);
@@ -115,7 +166,7 @@ public class Node
                 // Ohne Absender oder Empfänger kann keine Antwort adressiert werden.
                 if (message is null || string.IsNullOrEmpty(message.Src) || string.IsNullOrEmpty(message.Dest))
                 {
-                    await Console.Error.WriteLineAsync($"Message without src/dest ignored: {input}");
+                    await _errorWriter.WriteLineAsync($"Message without src/dest ignored: {input}");
                     continue;
                 }
 
@@ -124,34 +175,65 @@ public class Node
                     || typeElement.ValueKind != JsonValueKind.String
                     || typeElement.GetString() is not { Length: > 0 } type)
                 {
-                    await SendError(message, ErrorCodes.MalformedRequest, "Body must be an object with a string 'type'.");
+                    await SendError(message, ErrorCodes.MalformedRequest,
+                        "Body must be an object with a string 'type'.");
                     continue;
                 }
 
-                //Node is being set up here
-                if (_nodeId is null && type != "init")
-                {
-                    await SendError(message, ErrorCodes.TemporarilyUnavailable, "Node is not initialized yet.");
-                    continue;
-                }
-
-                if (_handlers.TryGetValue(type, out var handler))
-                {
-                    await handler.Invoke(message);
-                }
-                else
-                {
-                    await SendError(message, ErrorCodes.NotSupported, $"Unknown message type '{type}'.");
-                }
+                return (message, type);
             }
             catch (JsonException ex)
             {
-                await Console.Error.WriteLineAsync($"Json parsing Error: {ex.Message}");
+                await _errorWriter.WriteLineAsync($"Json parsing Error: {ex}");
             }
             catch (Exception ex)
             {
-                await Console.Error.WriteLineAsync($"Unknown Error: {ex.Message}");
+                await _errorWriter.WriteLineAsync($"Unknown Error: {ex}");
             }
         }
     }
+
+    private void RegisterInternalHandlers()
+    {
+        On<InitBody>("init", msg =>
+        {
+            if (string.IsNullOrEmpty(msg.Body.NodeId))
+            {
+                // Antwort ohne Node-ID: die Adresse nehmen, an die init geschickt wurde.
+                return Send(msg.Dest, msg.Src, msg.Body.MsgId,
+                    new ErrorBody
+                        { Type = "error", Code = ErrorCodes.MalformedRequest, Text = "init without node_id." });
+            }
+
+            _nodeId = msg.Body.NodeId;
+            return Send(msg, new InitBody { Type = "init_ok" });
+        });
+    }
+
+    private Task Send<TResponse>(string src, string dest, long? inReplyTo, TResponse body)
+        where TResponse : MessageBody
+    {
+        var msg = new Message<TResponse>(src, dest,
+            body with { InReplyTo = inReplyTo, MsgId = Interlocked.Increment(ref _msgId) });
+        _outputWriter.Enqueue(JsonSerializer.Serialize(msg, _jsonOptions));
+        return Task.CompletedTask;
+    }
+
+    // Antwortet auf eine noch nicht typisierte Nachricht. Vor "init" ist _nodeId noch null,
+    // dann antworten wir mit der Adresse, an die die Nachricht geschickt wurde.
+    private Task SendRaw<TResponse>(Message<JsonElement> message, TResponse body)
+        where TResponse : MessageBody
+    {
+        long? msgId = message.Body.ValueKind == JsonValueKind.Object
+                      && message.Body.TryGetProperty("msg_id", out var id)
+                      && id.ValueKind == JsonValueKind.Number
+                      && id.TryGetInt64(out var value)
+            ? value
+            : null;
+
+        return Send(_nodeId ?? message.Dest, message.Src, msgId, body);
+    }
+
+    private Task SendError(Message<JsonElement> message, int code, string text) =>
+        SendRaw(message, new ErrorBody { Type = "error", Code = code, Text = text });
 }

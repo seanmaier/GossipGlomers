@@ -6,4 +6,5 @@ public class ErrorCodes
     public const int NotSupported = 10;
     public const int TemporarilyUnavailable = 11;
     public const int MalformedRequest = 12;
+    public const int Crash = 13;
 }
