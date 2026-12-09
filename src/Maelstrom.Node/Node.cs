@@ -42,7 +42,7 @@ public class Node
     }
 
     private Task SendError(Message<JsonElement> message, int code, string text) =>
-        SendRaw(message, new ErrorBody { Type = "error", Code = code, Message = text });
+        SendRaw(message, new ErrorBody { Type = "error", Code = code, Text = text });
 
     public Task Send<TRequest, TResponse>(Message<TRequest> message, TResponse body)
         where TRequest : MessageBody
@@ -91,7 +91,7 @@ public class Node
             {
                 // Antwort ohne Node-ID: die Adresse nehmen, an die init geschickt wurde.
                 return Send(msg.Dest, msg.Src, msg.Body.MsgId,
-                    new ErrorBody { Type = "error", Code = ErrorCodes.MalformedRequest, Message = "init without node_id." });
+                    new ErrorBody { Type = "error", Code = ErrorCodes.MalformedRequest, Text = "init without node_id." });
             }
 
             _nodeId = msg.Body.NodeId;

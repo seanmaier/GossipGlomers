@@ -3,5 +3,5 @@
 public record ErrorBody: MessageBody
 {
     public required int Code { get; init; }
-    public string? Message { get; init; }
+    public string? Text { get; init; }
 }
