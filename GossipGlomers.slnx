@@ -1,4 +1,9 @@
 <Solution>
-  <Project Path="src/Echo/Echo.csproj" />
-  <Project Path="src/Maelstrom.Node/Maelstrom.Node.csproj" />
+    <Folder Name="/tests/">
+        <Project Path="tests/Echo.Test/Echo.Test.csproj" />
+        <Project Path="tests/Maelstrom.Node.Test/Maelstrom.Node.Test.csproj" />
+        <Project Path="tests/Messages/Messages.csproj" />
+    </Folder>
+    <Project Path="src/Echo/Echo.csproj" />
+    <Project Path="src/Maelstrom.Node/Maelstrom.Node.csproj" />
 </Solution>
