@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 
 namespace Maelstrom.Node;
 
@@ -10,13 +10,15 @@ public class Node
     };
 
     public string NodeId => _nodeId ?? throw new InvalidOperationException("Node is not initialized yet.");
+    public List<string> NodeIds => _nodeIds;
     private readonly List<Task> _handlerTasks = [];
     private long _msgId;
     private string? _nodeId;
+    private List<string> _nodeIds = [];
     private readonly TextReader _reader;
     private readonly TextWriter _errorWriter;
     private readonly OutputWriter _outputWriter;
-    
+
 
     private readonly Dictionary<string, Func<Message<JsonElement>, Task>> _handlers = [];
 
@@ -49,7 +51,17 @@ public class Node
         }
     }
 
-    public Task Send<TRequest, TResponse>(Message<TRequest> message, TResponse body)
+    public Task Send<TBody>(string dest, TBody body)
+        where TBody : MessageBody
+    {
+
+        if (_nodeId is null)
+            throw new InvalidOperationException("Node is not initialized yet: no init message received.");
+
+        return Send<TBody>(_nodeId, dest, null, body);
+    }
+
+    public Task Reply<TRequest, TResponse>(Message<TRequest> message, TResponse body)
         where TRequest : MessageBody
         where TResponse : MessageBody
     {
@@ -79,11 +91,11 @@ public class Node
             }
             catch (JsonException ex)
             {
-                return SendError(raw, ErrorCodes.MalformedRequest, $"Body of '{type}' is invalid: {ex}");
+                return ReplyError(raw, ErrorCodes.MalformedRequest, $"Body of '{type}' is invalid: {ex}");
             }
 
             return body is null
-                ? SendError(raw, ErrorCodes.MalformedRequest, $"Body of '{type}' could not be read.")
+                ? ReplyError(raw, ErrorCodes.MalformedRequest, $"Body of '{type}' could not be read.")
                 : handler(new Message<TBody>(raw.Src, raw.Dest, body));
         };
     }
@@ -97,7 +109,7 @@ public class Node
         catch (Exception ex)
         {
             // loggen (stderr) + Fehlerantwort mit Code 13 (crash)
-            await SendRaw(message, new ErrorBody { Type = "error", Code = ErrorCodes.Crash, Text = ex.Message });
+            await ReplyRaw(message, new ErrorBody { Type = "error", Code = ErrorCodes.Crash, Text = ex.Message });
             await _errorWriter.WriteLineAsync(ex.ToString());
         }
     }
@@ -115,7 +127,7 @@ public class Node
 
             if (type != "init")
             {
-                await SendError(message, ErrorCodes.TemporarilyUnavailable, "Node is not initialized yet.");
+                await ReplyError(message, ErrorCodes.TemporarilyUnavailable, "Node is not initialized yet.");
                 continue;
             }
 
@@ -138,7 +150,7 @@ public class Node
             }
             else
             {
-                await SendError(message, ErrorCodes.NotSupported, $"Unknown message type '{type}'.");
+                await ReplyError(message, ErrorCodes.NotSupported, $"Unknown message type '{type}'.");
             }
         }
     }
@@ -177,7 +189,7 @@ public class Node
                     || typeElement.ValueKind != JsonValueKind.String
                     || typeElement.GetString() is not { Length: > 0 } type)
                 {
-                    await SendError(message, ErrorCodes.MalformedRequest,
+                    await ReplyError(message, ErrorCodes.MalformedRequest,
                         "Body must be an object with a string 'type'.");
                     continue;
                 }
@@ -204,11 +216,11 @@ public class Node
                 // Antwort ohne Node-ID: die Adresse nehmen, an die init geschickt wurde.
                 return Send(msg.Dest, msg.Src, msg.Body.MsgId,
                     new ErrorBody
-                        { Type = "error", Code = ErrorCodes.MalformedRequest, Text = "init without node_id." });
+                    { Type = "error", Code = ErrorCodes.MalformedRequest, Text = "init without node_id." });
             }
 
             _nodeId = msg.Body.NodeId;
-            return Send(msg, new InitBody { Type = "init_ok" });
+            return Reply(msg, new InitBody { Type = "init_ok" });
         });
     }
 
@@ -223,7 +235,7 @@ public class Node
 
     // Antwortet auf eine noch nicht typisierte Nachricht. Vor "init" ist _nodeId noch null,
     // dann antworten wir mit der Adresse, an die die Nachricht geschickt wurde.
-    private Task SendRaw<TResponse>(Message<JsonElement> message, TResponse body)
+    private Task ReplyRaw<TResponse>(Message<JsonElement> message, TResponse body)
         where TResponse : MessageBody
     {
         long? msgId = message.Body.ValueKind == JsonValueKind.Object
@@ -236,6 +248,6 @@ public class Node
         return Send(_nodeId ?? message.Dest, message.Src, msgId, body);
     }
 
-    private Task SendError(Message<JsonElement> message, int code, string text) =>
-        SendRaw(message, new ErrorBody { Type = "error", Code = code, Text = text });
+    private Task ReplyError(Message<JsonElement> message, int code, string text) =>
+        ReplyRaw(message, new ErrorBody { Type = "error", Code = code, Text = text });
 }

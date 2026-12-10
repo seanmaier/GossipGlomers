@@ -1,12 +1,13 @@
 <Solution>
     <Folder Name="/src/">
+        <Project Path="src/Broadcast/Broadcast.csproj" />
         <Project Path="src/UniqueIds/UniqueIds.csproj" />
+        <Project Path="src/Echo/Echo.csproj" />
     </Folder>
     <Folder Name="/tests/">
         <Project Path="tests/Echo.Test/Echo.Test.csproj" />
         <Project Path="tests/Maelstrom.Node.Test/Maelstrom.Node.Test.csproj" />
         <Project Path="tests/Messages/Messages.csproj" />
     </Folder>
-    <Project Path="src/Echo/Echo.csproj" />
     <Project Path="src/Maelstrom.Node/Maelstrom.Node.csproj" />
 </Solution>

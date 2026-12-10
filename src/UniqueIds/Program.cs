@@ -8,7 +8,7 @@ var generator = new IdGenerator();
 node.On<GenerateBody>("generate", msg =>
 {
     var id = generator.Generate(node.NodeId);
-    return node.Send(msg, new GenerateBody{Id = id, Type =  "generate_ok"});
+    return node.Reply(msg, new GenerateBody{Id = id, Type =  "generate_ok"});
 });
 
 await node.Run();
